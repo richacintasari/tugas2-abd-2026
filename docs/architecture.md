@@ -3,20 +3,22 @@
 **Mata Kuliah:** Analisis Big Data  
 **Target Check-in:** Pertemuan 10 (Diumumkan Pertemuan 8, repositori dibagikan Pertemuan 9)  
 **Nama Tim:** [Tuliskan Nama Tim]  
-**Topik / Judul Produk Data:** [Contoh: Dashboard Pemantauan Cuaca Ekstrem dan Kualitas Udara Indonesia]  
+**Topik / Judul Produk Data:** Dashboard Tren Pemberitaan Media Online Indonesia  
 
 ---
 
 ## 1. Problem Statement & Sasaran Pengguna (The Pitch)
 
 ### 1.1 Latar Belakang Masalah
-*Jelaskan permasalahan nyata atau kebutuhan analisis yang ingin diselesaikan melalui dashboard analitik ini. Mengapa data besar ini perlu disajikan secara interaktif?*
+*Portal berita daring menerbitkan banyak artikel dalam berbagai topik. Membacanya satu per satu untuk melihat tren tidak praktis. Dashboard interaktif memungkinkan pengguna menyaring berita menurut waktu, portal, dan kata kunci, lalu langsung melihat ringkasannya.*
 
 ### 1.2 Target Pengguna (Target Audience)
-*Siapa pengguna utama produk data ini? (Misal: analis meteorologi BMKG, pemangku kebijakan bencana daerah, pelaku logistik maritim, atau masyarakat umum).*
+*Peneliti dan mahasiswa bidang media atau teks, jurnalis, tim hubungan masyarakat, dan masyarakat umum.*
 
 ### 1.3 Nilai Tambah & Wawasan Utama
-*Wawasan atau keputusan apa yang bisa diambil oleh pengguna setelah berinteraksi dengan dashboard ini?*
+*1. Kapan pemberitaan suatu topik meningkat.
+2. Portal mana yang paling banyak memuat topik tersebut dalam dataset.
+3. Perbedaan panjang artikel antarportal.*
 
 ---
 
@@ -24,12 +26,12 @@
 
 | Parameter | Keterangan |
 |-----------|------------|
-| **Nama Dataset** | [Nama Dataset, misal: BMKG Open Data / Satu Data Indonesia / E-Commerce] |
-| **Sumber Resmi** | [Tautan URL portal data] |
-| **Format Awal** | [CSV / Parquet / JSON API] |
-| **Ukuran Data** | [Minimal >500 MB atau >1 Juta Baris] |
-| **Dimensi Waktu / Temporal** | [Rentang tanggal data, misal: 2024–2026, frekuensi per menit/jam] |
-| **Fitur / Kolom Kunci** | [Sebutkan kolom-kolom analitik penting] |
+| **Nama Dataset** | indonesian_news_dataset |
+| **Sumber Resmi** | https://www.kaggle.com/datasets/iqbalmaulana/indonesian-news-dataset |
+| **Format Awal** | CSV |
+| **Ukuran Data** | 702 MB; 39.498 baris mentah |
+| **Dimensi Waktu / Temporal** | 10 Agustus 2018 – 12 April 2023 |
+| **Fitur / Kolom Kunci** | source, title, content, summary, url, tanggal, jumlah_kata |
 
 ---
 
@@ -39,12 +41,13 @@ Gambarkan alur bagaimana data mengalir dari disk mentah hingga ke antarmuka peng
 
 ```mermaid
 flowchart TD
-    A[Dataset Mentah >1M Baris Parquet/CSV] --> B[DuckDB In-Process Analytics Engine]
-    B -->|Filter & Agregasi Cepat| C[Polars LazyFrame Transformation]
-    C -->|Hasil Ringkas Terstruktur| D[Streamlit Caching Layer @st.cache_data]
-    D --> E[Interactive UI Controls: Sidebar Widgets & Date Pickers]
-    E --> F[Plotly Express / Altair Charts]
-    F --> G[HuggingFace Spaces Live Web App]
+    A[data.csv 702 MB] --> B[DuckDB: baca, validasi, bersihkan]
+    B --> C[Polars: bulan, jumlah kata, rata-rata 7 hari]
+    C --> D[(berita.parquet dan agregat_harian.parquet)]
+    D --> E[DuckDB: kueri filter dan agregasi]
+    E --> F[Cache Streamlit st.cache_data]
+    F --> G[Filter, KPI, grafik Plotly, tabel]
+    G --> H[HuggingFace Spaces]
 ```
 
 ---
@@ -52,29 +55,30 @@ flowchart TD
 ## 4. Rencana Pemrosesan Data & Strategi Caching
 
 ### 4.1 Peran DuckDB (SQL Engine)
-- Bagaimana data dibaca? (Contoh: pembacaan langsung direktori file Parquet berpartisi temporal).
-- Operasi analitik berat apa yang didelegasikan ke DuckDB? (Contoh: `SUMMARIZE`, window function running total, agregasi bulanan/wilayah).
+- Membaca CSV, membuang baris dengan portal tidak valid, judul atau isi kosong, dan URL ganda, serta membaca format tanggal.
+- Melayani kueri dashboard langsung dari Parquet: KPI, tren harian, perbandingan portal, pencarian kata kunci, dan berita terbaru.
 
 ### 4.2 Peran Polars (Transformasi Data)
-- Operasi apa yang dilakukan di Polars? (Contoh: pembuatan fitur lag, moving average, dekomposisi temporal, atau pivoting).
+- Menambah kolom bulan dan jumlah_kata.
+- Membuat agregat harian per portal dengan rata-rata bergerak 7 hari.
 
 ### 4.3 Strategi Optimasi Memori & Caching Streamlit
-- Bagaimana mencegah aplikasi reload lambat saat pengguna mengubah filter? (Gunakan `@st.cache_data` pada fungsi kueri berat).
-- Batas memori cloud HuggingFace Spaces gratis adalah 16GB RAM; pastikan tidak menyimpan dataset mentah 1 juta baris langsung di memori Streamlit session state!
+- Hasil kueri disimpan dengan @st.cache_data, sehingga filter yang sama tidak dihitung ulang.
+- Dashboard hanya memuat hasil agregasi dan maksimal 100 berita ke antarmuka.
+- Kolom embedding dibuang dan data disimpan sebagai Parquet terkompresi ZSTD.
 
 ---
 
 ## 5. Rencana Tampilan Dashboard (Wireframe & Fitur UI)
 
-1. **Header & Key Metrics KPI:**
-   - 4 Kartu metrik ringkasan (Total data, rata-rata, rekor ekstrem, tren persentase).
-2. **Filter Interaktif (Sidebar):**
-   - Pemilihan stasiun/wilayah, slider rentang tanggal, filter kategori.
-3. **Panel Visualisasi Utama:**
-   - **Tab 1 — Tren Temporal:** Line chart interaktif dengan range slider dan moving average.
-   - **Tab 2 — Analisis Distribusi & Anomali:** Box plot dan deteksi pencilan.
-   - **Tab 3 — Peta Wilayah / Spasial:** Choropleth map sebaran provinsi atau scatter map koordinat stasiun.
-   - **Tab 4 — Tabel Data Detail:** Tampilan cuplikan data terfilter dengan opsi download ringkasan CSV.
+1. **KPI:**
+   - jumlah artikel, jumlah portal, rata-rata panjang artikel.
+2. **Filter Sidebar:**
+   - rentang tanggal, portal, kata kunci..
+3. **Panel Visualisasi :**
+    - Tab Tren: grafik jumlah berita per hari.
+    - Tab Portal: jumlah artikel dan rata-rata panjang per portal.
+    - Tab Daftar Berita: 100 berita terbaru beserta ringkasan dan tautan.
 
 ---
 
@@ -82,6 +86,6 @@ flowchart TD
 
 | Anggota Tim | Tanggung Jawab Utama di Phase 1 - 4 |
 |-------------|-------------------------------------|
-| Mahasiswa 1 | Desain arsitektur, data pipeline, dan integrasi Dockerfile |
-| Mahasiswa 2 | Penyusunan kueri analitik DuckDB dan optimasi partisi Parquet |
-| Mahasiswa 3 | Desain antarmuka Streamlit, visualisasi Plotly, dan deployment ke HF Spaces |
+| Richa Cinta Sari | Desain arsitektur, data pipeline, dan integrasi Dockerfile |
+| Wulan Dharma Putri | Penyusunan kueri analitik DuckDB dan optimasi partisi Parquet |
+| Selma Kadir Pelu | Desain antarmuka Streamlit, visualisasi Plotly, dan deployment ke HF Spaces |
