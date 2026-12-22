@@ -1,0 +1,19 @@
+{
+  "baris_mentah": 39498,
+  "baris_bersih": 32293,
+  "baris_dibuang": 7205,
+  "tanggal_awal": "2018-08-10 12:11:00",
+  "tanggal_akhir": "2023-04-12 03:13:00",
+  "tanpa_tanggal": 0,
+  "per_portal": {
+    "kumparan": 8570,
+    "okezone": 7066,
+    "cnbcindonesia": 4506,
+    "suara": 4004,
+    "tempo": 3642,
+    "cnnindonesia": 3491,
+    "jawapos": 1014
+  },
+  "ukuran_csv_mb": 702.8,
+  "ukuran_parquet_mb": 28.5
+}
