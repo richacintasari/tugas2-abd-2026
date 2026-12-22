@@ -10,15 +10,20 @@
 ## 1. Problem Statement & Sasaran Pengguna (The Pitch)
 
 ### 1.1 Latar Belakang Masalah
-*Portal berita daring menerbitkan banyak artikel dalam berbagai topik. Membacanya satu per satu untuk melihat tren tidak praktis. Dashboard interaktif memungkinkan pengguna menyaring berita menurut waktu, portal, dan kata kunci, lalu langsung melihat ringkasannya.*
+*Volume artikel berita daring di Indonesia sangat tinggi dan tersebar di banyak portal dengan gaya penulisan serta jadwal tayang yang berbeda. Membaca ribuan artikel secara manual tidak memungkinkan untuk memahami pola publikasi, perbedaan kedalaman tulisan antar-media, maupun topik yang paling dominan dalam periode tertentu. Karena itu, diperlukan produk data interaktif berbasis mesin analitik ringan agar arsip berita berukuran ratusan megabyte (`702,8 MB` CSV mentah) dapat difilter, dibandingkan, dan ditelusuri dengan cepat.
+*
 
 ### 1.2 Target Pengguna (Target Audience)
-*Peneliti dan mahasiswa bidang media atau teks, jurnalis, tim hubungan masyarakat, dan masyarakat umum.*
+*- **Mahasiswa & peneliti komunikasi/ilmu data** yang mengamati ritme produksi berita, komposisi topik, dan variasi panjang artikel antar-portal.
+- **Analis media & tim humas** yang memantau tren volume harian, kata kunci populer, serta jam tayang puncak media nasional.
+- **Pembaca umum** yang ingin menelusuri arsip artikel lintas portal berdasarkan rentang tanggal dan kata kunci dengan cepat.
+*
 
 ### 1.3 Nilai Tambah & Wawasan Utama
-*1. Kapan pemberitaan suatu topik meningkat.
-2. Portal mana yang paling banyak memuat topik tersebut dalam dataset.
-3. Perbedaan panjang artikel antarportal.*
+*- Menunjukkan **perbandingan ritme kerja redaksi** (hari kerja vs akhir pekan serta distribusi jam tayang harian).
+- Memetakan **posisi editorial tiap portal** melalui perbandingan volume publikasi terhadap kedalaman artikel (median/rata-rata kata).
+- Menyediakan **filter lintas-tab** (rentang tanggal, portal, kata kunci judul/isi) termasuk pemisahan pencilan temporal (1 artikel arsip tahun 2018).
+- Menampilkan **transparansi kualitas data** dari pipeline mentah hingga Parquet terkompresi ZSTD beserta celah cakupan per portal (misalnya data Jawa Pos berakhir pada 29 Maret 2023).*
 
 ---
 
@@ -31,7 +36,7 @@
 | **Format Awal** | CSV |
 | **Ukuran Data** | 702 MB; 39.498 baris mentah |
 | **Dimensi Waktu / Temporal** | 10 Agustus 2018 – 12 April 2023 |
-| **Fitur / Kolom Kunci** | source, title, content, summary, url, tanggal, jumlah_kata |
+| **Fitur / Kolom Kunci** | `id`, `source`, `title`, `url`, `content`, `summary`, `tanggal`, `tanggal_dari_created_at`, `panjang_artikel`, `bulan`, `jumlah_kata` |
 
 ---
 
@@ -41,13 +46,15 @@ Gambarkan alur bagaimana data mengalir dari disk mentah hingga ke antarmuka peng
 
 ```mermaid
 flowchart TD
-    A[data.csv 702 MB] --> B[DuckDB: baca, validasi, bersihkan]
-    B --> C[Polars: bulan, jumlah kata, rata-rata 7 hari]
-    C --> D[(berita.parquet dan agregat_harian.parquet)]
-    D --> E[DuckDB: kueri filter dan agregasi]
-    E --> F[Cache Streamlit st.cache_data]
-    F --> G[Filter, KPI, grafik Plotly, tabel]
-    G --> H[HuggingFace Spaces]
+    A["CSV Mentah: data/data.csv (702,8 MB / 39.498 baris)"] --> B["Pipeline src/queries.py: DuckDB (Ekstrak, Validasi, Bersihkan)"]
+    B --> C["Polars Transformasi (bulan, jumlah_kata, agregat 7 hari)"]
+    C --> D["data/berita.parquet ZSTD (28,5 MB / 32.293 baris)"]
+    C --> E["data/agregat_harian.parquet & data/laporan_kualitas.json"]
+    D --> F["Query Engine DuckDB Berparameter + @st.cache_data"]
+    E --> F
+    F --> G["UI Streamlit (app.py, src/theme.py, .streamlit/config.toml)"]
+    G --> H["Visualisasi Plotly Interaktif & Indeks Arsip"]
+    H --> I["Docker Container (port 8501) / HuggingFace Spaces"]
 ```
 
 ---
@@ -55,37 +62,47 @@ flowchart TD
 ## 4. Rencana Pemrosesan Data & Strategi Caching
 
 ### 4.1 Peran DuckDB (SQL Engine)
-- Membaca CSV, membuang baris dengan portal tidak valid, judul atau isi kosong, dan URL ganda, serta membaca format tanggal.
-- Melayani kueri dashboard langsung dari Parquet: KPI, tren harian, perbandingan portal, pencarian kata kunci, dan berita terbaru.
+- Membaca langsung berkas `data/berita.parquet` menggunakan `read_parquet(?)` dengan klausa `WHERE` berparameter (`_filter()`) sehingga aman dari injeksi string dan hemat memori.
+- Pada tahap pipeline (`src/queries.py`):
+  - Ekstraksi CSV besar (`max_line_size=20000000`) dan validasi kolom wajib.
+  - Normalisasi multi-format tanggal melalui makro SQL `baca_tanggal(t)`.
+  - Deduplikasi berdasarkan `coalesce(url, id)` memakai window function `QUALIFY row_number() OVER (PARTITION BY coalesce(url, id)) = 1`.
+- Pada tahap kueri dashboard:
+  - Agregasi KPI ringkas (`COUNT`, `AVG`, `MEDIAN`, `SUM`), tren harian per portal, puncak publikasi, serta pemetaan waktu (`isodow`, `hour`).
+  - Perhitungan kuartil kedalaman artikel per portal (`QUANTILE_CONT` untuk `P5`, `Q1`, median, `Q3`, `P95`).
+  - Audit kualitas data (`summary` kosong, fallback tanggal, dan pencilan pra-2023)
 
 ### 4.2 Peran Polars (Transformasi Data)
-- Menambah kolom bulan dan jumlah_kata.
-- Membuat agregat harian per portal dengan rata-rata bergerak 7 hari.
+- Pembuatan kolom turunan pada pipeline: `bulan` (`dt.truncate("1mo")`) dan `jumlah_kata` (`str.count_matches(r"\S+")`).
+- Pembuatan `data/agregat_harian.parquet` dan kalkulasi rata-rata bergerak 7 hari di dashboard memakai `rolling_mean_by("hari", window_size="7d")`.
+- Penghitungan frekuensi kata kunci teratas pada judul berita terfilter dengan penyaringan kata umum Bahasa Indonesia.
 
 ### 4.3 Strategi Optimasi Memori & Caching Streamlit
-- Hasil kueri disimpan dengan @st.cache_data, sehingga filter yang sama tidak dihitung ulang.
-- Dashboard hanya memuat hasil agregasi dan maksimal 100 berita ke antarmuka.
-- Kolom embedding dibuang dan data disimpan sebagai Parquet terkompresi ZSTD.
-
+- Seluruh fungsi kueri di `src/queries.py` didekorasi dengan `@st.cache_data` sehingga hasil agregasi langsung disajikan ulang saat pengguna berpindah tab atau mengulang filter yang sama.
+- Data mentah `data.csv` dan keseluruhan kolom teks `content` tidak disimpan ke `st.session_state`; dashboard hanya mengambil hasil agregat dan maksimal `250` baris artikel saat pengguna membuka tab **Arsip Berita**.
+- Dengan ukuran Parquet `28,5 MB`, aplikasi berjalan ringan di dalam batas memori standar container HuggingFace Spaces (`16 GB` RAM).
 ---
 
 ## 5. Rencana Tampilan Dashboard (Wireframe & Fitur UI)
 
-1. **KPI:**
-   - jumlah artikel, jumlah portal, rata-rata panjang artikel.
-2. **Filter Sidebar:**
-   - rentang tanggal, portal, kata kunci..
-3. **Panel Visualisasi :**
-    - Tab Tren: grafik jumlah berita per hari.
-    - Tab Portal: jumlah artikel dan rata-rata panjang per portal.
-    - Tab Daftar Berita: 100 berita terbaru beserta ringkasan dan tautan.
-
+1. **Masthead & Strip 4 KPI Utama:**
+   - **Volume Artikel** (beserta rata-rata harian dan jumlah hari aktif)
+   - **Puncak Publikasi** (jumlah tertinggi beserta tanggal kejadiannya)
+   - **Portal Teraktif** (beserta jumlah artikel dan persentase pangsa)
+   - **Median Panjang** (beserta rata-rata kata dan estimasi waktu baca)
+2. **Filter Interaktif (Sidebar):**
+   - Rentang tanggal (default difokuskan ke periode aktif `3 Mar – 12 Apr 2023`), toggle *Sertakan arsip pra-2023 (1 artikel)*, pilihan multi-portal, dan pencarian kata kunci judul & isi.
+3. **Panel Visualisasi Utama (4 Tab):**
+   - **Tab 1 — Ringkasan & Tren:** Catatan otomatis rasio hari kerja vs akhir pekan, grafik batang volume harian + garis rata-rata bergerak 7 hari dengan anotasi puncak, heatmap intensitas publikasi (`Hari × Jam`), dan grafik batang 12 kata kunci teratas pada judul.
+   - **Tab 2 — Perbandingan Portal:** Scatter *Volume vs Kedalaman* berlabel langsung (dengan garis median), peringkat & pangsa portal, tren harian bertumpuk yang dapat diubah antara **Volume** dan **Pangsa (%)**, grafik rentang kuartil panjang artikel (`P5–P95`, `Q1–Q3`, median), serta tabel profil statistik.
+   - **Tab 3 — Arsip Berita:** Mode *Tampilan Redaksi* (indeks headline dengan tautan sumber, ringkasan, dan estimasi waktu baca) atau *Tabel Data*, pilihan pengurutan (`Terbaru`, `Terlama`, `Terpanjang`, `Terpendek`), batas jumlah artikel (`25–250`), dan tombol **Unduh CSV**.
+   - **Tab 4 — Kualitas Data:** Ringkasan baris mentah vs bersih, rasio kompresi CSV ke Parquet ZSTD, grafik penyaringan pipeline, tabel kelengkapan & cakupan per portal, serta daftar pencilan pra-2023.
 ---
 
 ## 6. Pembagian Tugas & Tanggung Jawab Anggota Tim
 
 | Anggota Tim | Tanggung Jawab Utama di Phase 1 - 4 |
 |-------------|-------------------------------------|
-| Richa Cinta Sari | Desain arsitektur, data pipeline, dan integrasi Dockerfile |
-| Wulan Dharma Putri | Penyusunan kueri analitik DuckDB dan optimasi partisi Parquet |
+| Wulan Dharma Putri | Desain arsitektur, data pipeline, dan integrasi Dockerfile |
+| Richa Cinta Sari | Penyusunan kueri analitik DuckDB dan optimasi partisi Parquet |
 | Selma Kadir Pelu | Desain antarmuka Streamlit, visualisasi Plotly, dan deployment ke HF Spaces |
