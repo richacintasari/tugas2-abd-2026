@@ -8,11 +8,11 @@ Folder ini digunakan untuk menempatkan dataset yang dipakai dalam dashboard anal
 
 ## Informasi Dataset Kelompok
 
-- **Nama Dataset:** [Isi nama dataset]
-- **Sumber Data:** [Tautan sumber resmi / URL portal]
-- **Ukuran File Mentah:** [Ukuran dalam MB / GB]
-- **Jumlah Baris:** [Jumlah baris data, minimal >500 MB atau >1 Juta Baris]
-- **Format File:** [CSV / Parquet]
+- **Nama Dataset:** [indonesian_news_dataset]
+- **Sumber Data:** [https://www.kaggle.com/datasets/iqbalmaulana/indonesian-news-dataset]
+- **Ukuran File Mentah:** [702 MB]
+- **Jumlah Baris:** [39.498 mentah]
+- **Format File:** [CSV]
 
 ---
 
@@ -21,8 +21,9 @@ Folder ini digunakan untuk menempatkan dataset yang dipakai dalam dashboard anal
 Tuliskan perintah atau script untuk mengunduh dataset secara otomatis:
 
 ```bash
-# Contoh pengunduhan menggunakan curl / wget:
-# curl -L -o data/dataset_mentah.parquet https://url-sumber-data.com/data.parquet
+pip install -r requirements.txt
+python unduh_data.py    # mengunduh data/data.csv dari Kaggle
+python pipeline.py      # membersihkan dan mengubah ke Parquet
 ```
 
 ---
@@ -31,7 +32,18 @@ Tuliskan perintah atau script untuk mengunduh dataset secara otomatis:
 
 | Nama Kolom | Tipe Data | Deskripsi Makna Bisnis |
 |------------|:---------:|------------------------|
-| `timestamp` | Datetime | Waktu pencatatan observasi |
-| `wilayah` | Utf8 | Nama provinsi / kota / stasiun |
-| `kategori` | Utf8 | Pengelompokan jenis data |
-| `nilai_metrik` | Float64 | Angka pengukuran utama |
+| `id` | Utf8 | ID artikel |
+| `source` | Utf8 | Portal berita |
+| `title` | Utf8 | Judul artikel |
+| `url` | Utf8 | Tautan artikel |
+| `content` | Utf8 | Isi artikel |
+| `summary` | Utf8 | Ringkasan artikel |
+| `tanggal` | Datetime | Waktu artikel |
+| `tanggal_dari_created_at` | Boolean | Benar jika kolom tanggal asli tidak terbaca |
+| `panjang_artikel` | Int64 | Jumlah karakter isi |
+| `bulan` | Date | Bulan artikel |
+| `jumlah_kata` | UInt32 | Jumlah kata isi |
+
+## Keluaran Lain
+  - agregat_harian.parquet: jumlah artikel dan rata-rata kata per portal per hari, dengan rata-rata bergerak 7 hari.
+  - laporan_kualitas.json: jumlah baris sebelum dan sesudah pembersihan serta ukuran file.
