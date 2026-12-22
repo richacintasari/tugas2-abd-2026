@@ -22,8 +22,8 @@ Tuliskan perintah atau script untuk mengunduh dataset secara otomatis:
 
 ```bash
 pip install -r requirements.txt
-python unduh_data.py    # mengunduh data/data.csv dari Kaggle
-python pipeline.py      # membersihkan dan mengubah ke Parquet
+pip install kagglehub      # hanya diperlukan jika data/data.csv belum ada (belum tercantum di requirements.txt)
+python -m src.queries      # mengunduh (bila belum ada), membersihkan, & menyimpan ke data/berita.parquet
 ```
 
 ---
